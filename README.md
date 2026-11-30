@@ -1,5 +1,8 @@
 # Nik's Compendium Search Tweaks
 
+[![Latest Downloads](https://img.shields.io/github/downloads/nschoenwald/niks-compendium-search-tweaks/latest/module.zip?label=latest%20downloads)](https://github.com/nschoenwald/niks-compendium-search-tweaks/releases/latest)
+[![Total Downloads](https://img.shields.io/github/downloads/nschoenwald/niks-compendium-search-tweaks/module.zip?label=total%20downloads)](https://github.com/nschoenwald/niks-compendium-search-tweaks/releases)
+
 A lightweight Foundry VTT module that lets GMs configure which compendium packs are excluded from the native V14 sidebar content search.
 
 Foundry V14 upgraded the Compendium sidebar tab's filter to search **within** each compendium's contents — a great feature, but with many installed modules and systems it can produce noisy results from packs that are irrelevant to your game. This module lets you selectively exclude packs from those search results while keeping them fully accessible in the sidebar.
