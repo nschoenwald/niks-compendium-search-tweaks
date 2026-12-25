@@ -1,5 +1,5 @@
-import { MODULE_ID, log } from "./main.js";
-import { getExcludedPacks } from "./settings.js";
+import { MODULE_ID, log } from "./constants.js";
+import { getExcludedPacks } from "./exclusions.js";
 
 const DIRECTORY_PATH = "foundry.applications.sidebar.tabs.CompendiumDirectory.prototype";
 const INDEX_PATH = "foundry.helpers.DocumentIndex.prototype";
@@ -26,7 +26,8 @@ let _sidebarSearchActive = false;
  *
  * 3. CompendiumDirectory#_matchSearchCompendiums: if the
  *    "hideExcludedPackEntries" setting is on, excluded packs are removed from
- *    the set of packs matched by name or folder.
+ *    the set of packs matched by name or folder, along with folders that
+ *    would then be shown without any content.
  *
  * Wrapping the base class prototype also covers system subclasses
  * configured via CONFIG.ui.compendium, as long as they don't override
@@ -99,12 +100,54 @@ function _matchSearchDocumentsWrapper(wrapped, ...args) {
 }
 
 /**
- * Remove excluded packs from the set of pack IDs matched by name or folder.
+ * Remove excluded packs from the set of pack IDs matched by name or folder,
+ * and the folders that only matched because of them.
  * Signature: _matchSearchCompendiums(query, packs, folderIds, autoExpandIds, options)
  */
-function _matchSearchCompendiumsWrapper(wrapped, query, packs, ...args) {
-    const result = wrapped(query, packs, ...args);
+function _matchSearchCompendiumsWrapper(wrapped, query, packs, folderIds, autoExpandIds, ...args) {
+    const result = wrapped(query, packs, folderIds, autoExpandIds, ...args);
     if (!game.settings.get(MODULE_ID, "hideExcludedPackEntries")) return result;
-    for (const id of getExcludedPacks()) packs.delete(id);
+    const excluded = getExcludedPacks();
+    if (!excluded.size) return result;
+    for (const id of excluded) packs.delete(id);
+
+    // Folders with a remaining match, and folders whose packs are all excluded
+    const matched = new Set();
+    const withPacks = new Set();
+    const withIncluded = new Set();
+    for (const pack of game.packs) {
+        if (!pack.visible) continue;
+        const isExcluded = excluded.has(pack.collection);
+        for (const id of _folderPath(pack.folder)) {
+            withPacks.add(id);
+            if (!isExcluded) withIncluded.add(id);
+            if (packs.has(pack.collection)) matched.add(id);
+        }
+    }
+
+    // Folders matching by their own name stay, unless everything in them is excluded
+    const { cleanQuery } = foundry.applications.ux.SearchFilter;
+    for (const folder of game.packs.folders) {
+        if (withPacks.has(folder.id) && !withIncluded.has(folder.id)) continue;
+        if (!query.test(cleanQuery(folder.name))) continue;
+        for (const id of _folderPath(folder)) matched.add(id);
+    }
+
+    for (const id of folderIds) {
+        if (matched.has(id)) continue;
+        folderIds.delete(id);
+        autoExpandIds.delete(id);
+    }
     return result;
+}
+
+/**
+ * The IDs of a folder and all of its parent folders.
+ * @param {Folder|null} folder
+ * @returns {string[]}
+ */
+function _folderPath(folder) {
+    const ids = [];
+    for (; folder; folder = folder.folder) ids.push(folder.id);
+    return ids;
 }

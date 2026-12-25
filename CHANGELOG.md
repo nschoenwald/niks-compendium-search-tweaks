@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [14.4.0] - 2026-12-25
+### Changed
+- **Changes are saved immediately**: The exclusion windows no longer have a "Save Changes" button. Every checkbox takes effect right away, and changes made elsewhere (by right-click or by another GM) show up while the window is open.
+- **Safer bulk actions**: "Exclude All" and "Include All" now ask before changing anything.
+- **Clearer sidebar icon**: Packs excluded by the GM now show a crossed-out filter instead of a crossed-out eye, which Foundry already uses for packs that players can't see.
+- **Foundry 14.371**: This is now the minimum version. Your existing exclusions are carried over automatically the next time a GM loads the world.
+
+### Fixed
+- Saving the exclusion window no longer undoes changes that were made elsewhere while it was open.
+- Pressing Enter in the filter box no longer saves and closes the window.
+- "Automatically exclude new packs" is no longer forgotten for modules that are currently disabled.
+- Removing exclusions for uninstalled packs no longer removes those of modules that are only disabled.
+- Searching no longer shows empty folders whose only matching packs are excluded.
+- New packs are no longer skipped by automatic exclusion if saving fails once.
+- New packs created during a session are now excluded automatically at the next load, even if the GM changed other exclusions in the meantime.
+- Assistant GMs who aren't allowed to modify settings no longer get errors. They can hide packs from their own search instead, like players.
+- Unchecked source checkboxes no longer look filled in the light theme.
+- Pack names that are translated in the sidebar are now also translated in the exclusion windows.
+
 ## [14.3.1] - 2026-11-30
 ### Changed
 - **Foundry 14.371**: Verified with Foundry 14.371. Nothing else changes.

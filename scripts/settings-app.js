@@ -1,13 +1,17 @@
-import { MODULE_ID, log } from "./main.js";
-import { getExclusionList, getPackageKey } from "./settings.js";
+import { CHANGED_HOOK, MODULE_ID } from "./constants.js";
+import {
+    getPackageKey, getPersonalExclusions, getWorldConfig, isSaving, isUninstalled, removeUninstalled, setAutoExclude,
+    setPacksExcluded
+} from "./exclusions.js";
 
-const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+const { ApplicationV2, DialogV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 const CHECKBOX_SELECTOR = 'input[type="checkbox"][data-pack-id]';
 
 /**
- * ApplicationV2-based settings form for configuring which compendium packs are
- * excluded from the sidebar content search.
+ * ApplicationV2-based window for configuring which compendium packs are
+ * excluded from the sidebar content search. Every change is saved immediately,
+ * and changes made elsewhere show up while the window is open.
  *
  * Lists all available packs grouped by source (System, World, Modules) with
  * checkboxes. Checked = excluded from search results.
@@ -16,12 +20,6 @@ const CHECKBOX_SELECTOR = 'input[type="checkbox"][data-pack-id]';
  * edits the current user's personal exclusions.
  */
 export class CompendiumSearchSettings extends HandlebarsApplicationMixin(ApplicationV2) {
-
-    /**
-     * The setting this form edits.
-     * @type {"excludedPacks"|"personalExcludedPacks"}
-     */
-    static SETTING = "excludedPacks";
 
     /**
      * Whether this form edits personal exclusions.
@@ -40,12 +38,6 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
             width: 560,
             height: 640
         },
-        tag: "form",
-        form: {
-            handler: CompendiumSearchSettings._onSubmitForm,
-            closeOnSubmit: true,
-            submitOnChange: false
-        },
         actions: {
             excludeAll: CompendiumSearchSettings._onExcludeAll,
             includeAll: CompendiumSearchSettings._onIncludeAll,
@@ -55,16 +47,15 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
 
     static PARTS = {
         form: {
-            template: "modules/niks-compendium-search-tweaks/templates/settings.hbs"
+            template: `modules/${MODULE_ID}/templates/settings.hbs`
         }
     };
 
     /**
-     * Whether exclusions for packs that are no longer installed should be
-     * dropped on save.
-     * @type {boolean}
+     * ID of the listener for changed exclusions.
+     * @type {number|null}
      */
-    _dropStale = false;
+    _changedHookId = null;
 
     /* ------------------------------------------------------------------
        Data Preparation
@@ -72,11 +63,7 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
 
     /** @override */
     async _prepareContext(options) {
-        const { SETTING, PERSONAL } = this.constructor;
-        const stored = getExclusionList(SETTING);
-        const excluded = new Set(stored);
-        const locked = new Set(PERSONAL ? getExclusionList("excludedPacks") : []);
-        const auto = new Set(PERSONAL ? [] : getExclusionList("autoExcludePackages"));
+        const { PERSONAL } = this.constructor;
         const groupMap = new Map();
 
         for (const pack of game.packs) {
@@ -91,21 +78,19 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
                     label,
                     icon: this._groupIcon(packageType),
                     sortOrder: packageType === "system" ? 0 : packageType === "world" ? 1 : 2,
-                    autoExclude: auto.has(key),
                     packs: []
                 });
             }
 
             const group = groupMap.get(key);
             const folderPath = this._getFolderPath(pack);
+            const title = game.i18n.localize(pack.title);
             group.packs.push({
                 id: pack.collection,
-                label: pack.title,
+                label: title,
                 type: this._localizeType(type),
                 folderPath,
-                excluded: excluded.has(pack.collection) || locked.has(pack.collection),
-                locked: locked.has(pack.collection),
-                search: [pack.title, folderPath, group.label].filterJoin(" ").toLowerCase()
+                search: [title, folderPath, group.label].filterJoin(" ").toLowerCase()
             });
         }
 
@@ -121,8 +106,7 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
         return {
             groups,
             personal: PERSONAL,
-            description: PERSONAL ? "NCST.Settings.PersonalDescription" : "NCST.Settings.Description",
-            staleCount: stored.filter(id => !game.packs.has(id)).length
+            description: PERSONAL ? "NCST.Settings.PersonalDescription" : "NCST.Settings.Description"
         };
     }
 
@@ -187,15 +171,16 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
     }
 
     /* ------------------------------------------------------------------
-       Post-render — local filter, group toggles, summary
+       Lifecycle
        ------------------------------------------------------------------ */
 
     /** @override */
     async _onFirstRender(context, options) {
         await super._onFirstRender(context, options);
 
-        // The form element persists across re-renders, so bind delegated listeners once
+        // The element persists across re-renders, so bind delegated listeners once
         this.element.addEventListener("change", this._onChangeCheckbox.bind(this));
+        this._changedHookId = Hooks.on(CHANGED_HOOK, () => this._syncState());
     }
 
     /** @override */
@@ -204,7 +189,70 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
 
         this.element.querySelector(".ncst-filter-input")
             ?.addEventListener("input", this._onFilterInput.bind(this));
-        this._refreshState();
+        this._syncState();
+    }
+
+    /** @override */
+    _onClose(options) {
+        super._onClose(options);
+        Hooks.off(CHANGED_HOOK, this._changedHookId);
+    }
+
+    /* ------------------------------------------------------------------
+       Display state
+       ------------------------------------------------------------------ */
+
+    /**
+     * Update every checkbox and the cleanup button from the stored exclusions.
+     * While changes are being saved, the checkboxes are ahead of the stored
+     * state. The hook fires again once saving is done.
+     */
+    _syncState() {
+        if (!isSaving()) {
+            const { PERSONAL } = this.constructor;
+            const world = getWorldConfig();
+            const own = PERSONAL ? getPersonalExclusions() : world.excluded;
+
+            for (const cb of this.element.querySelectorAll(CHECKBOX_SELECTOR)) {
+                const id = cb.dataset.packId;
+                const locked = PERSONAL && world.excluded.has(id);
+                cb.checked = locked || own.has(id);
+                cb.disabled = locked;
+                const label = cb.closest(".ncst-pack-label");
+                label.classList.toggle("ncst-locked", locked);
+                const note = label.querySelector(".ncst-locked-note");
+                if (note) note.hidden = !locked;
+            }
+            for (const cb of this.element.querySelectorAll("input[data-auto-key]")) {
+                cb.checked = world.autoExclude.has(cb.dataset.autoKey);
+            }
+
+            const count = Array.from(own).filter(isUninstalled).length;
+            this.element.querySelector(".ncst-stale-btn").hidden = !count;
+            this.element.querySelector(".ncst-stale-label").textContent =
+                game.i18n.format("NCST.Settings.RemoveStale", { count });
+        }
+        this._refreshSummary();
+    }
+
+    /**
+     * Update each group checkbox (checked / indeterminate) and the
+     * "X of Y packs excluded" summary from the pack checkboxes.
+     */
+    _refreshSummary() {
+        for (const group of this.element.querySelectorAll(".ncst-group")) {
+            const boxes = Array.from(group.querySelectorAll(`.ncst-pack-entry:not([hidden]) ${CHECKBOX_SELECTOR}`));
+            const checked = boxes.filter(cb => cb.checked).length;
+            const groupBox = group.querySelector(".ncst-group-checkbox");
+            groupBox.checked = boxes.length > 0 && checked === boxes.length;
+            groupBox.indeterminate = checked > 0 && checked < boxes.length;
+            groupBox.disabled = boxes.every(cb => cb.disabled);
+        }
+
+        const all = Array.from(this.element.querySelectorAll(CHECKBOX_SELECTOR));
+        const excluded = all.filter(cb => cb.checked).length;
+        this.element.querySelector(".ncst-count").textContent =
+            game.i18n.format("NCST.Settings.Count", { excluded, total: all.length });
     }
 
     /**
@@ -224,132 +272,74 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
         for (const group of this.element.querySelectorAll(".ncst-group")) {
             group.hidden = !group.querySelector(".ncst-pack-entry:not([hidden])");
         }
-        this._refreshState();
+        this._refreshSummary();
     }
 
+    /* ------------------------------------------------------------------
+       Changes
+       ------------------------------------------------------------------ */
+
     /**
-     * Handle a group checkbox toggling all of its (visible, editable) packs,
-     * and keep the group states and summary up to date for any change.
+     * Save a changed pack, group or auto-exclude checkbox.
      * @param {Event} event
      */
-    _onChangeCheckbox(event) {
-        const target = event.target;
-        if (target.matches(".ncst-group-checkbox")) {
-            const group = target.closest(".ncst-group");
-            this._setVisibleChecked(target.checked, group);
+    _onChangeCheckbox({ target }) {
+        if (target.matches(CHECKBOX_SELECTOR)) this._setExcluded([target], target.checked);
+        else if (target.matches(".ncst-group-checkbox")) {
+            this._setExcluded(this._getChangeable(target.checked, target.closest(".ncst-group")), target.checked);
         }
-        if (target.matches(`.ncst-group-checkbox, ${CHECKBOX_SELECTOR}`)) this._refreshState();
+        else if (target.matches("input[data-auto-key]")) setAutoExclude(target.dataset.autoKey, target.checked);
     }
 
     /**
-     * Set the checked state of every editable pack checkbox that is not
-     * hidden by the local filter.
-     * @param {boolean} checked
-     * @param {HTMLElement} [root]  Limit to this element (defaults to the whole form).
+     * The editable pack checkboxes that are not hidden by the local filter and
+     * don't have the given state yet.
+     * @param {boolean} exclude
+     * @param {HTMLElement} [root]  Limit to this element (defaults to the whole window).
+     * @returns {HTMLInputElement[]}
      */
-    _setVisibleChecked(checked, root = this.element) {
+    _getChangeable(exclude, root = this.element) {
         const selector = `.ncst-pack-entry:not([hidden]) ${CHECKBOX_SELECTOR}:not(:disabled)`;
-        for (const cb of root.querySelectorAll(selector)) cb.checked = checked;
+        return Array.from(root.querySelectorAll(selector)).filter(cb => cb.checked !== exclude);
     }
 
     /**
-     * Update each group checkbox (checked / indeterminate) and the
-     * "X of Y packs excluded" summary.
+     * Set pack checkboxes and save the result.
+     * @param {HTMLInputElement[]} checkboxes
+     * @param {boolean} exclude
      */
-    _refreshState() {
-        for (const group of this.element.querySelectorAll(".ncst-group")) {
-            const boxes = group.querySelectorAll(`.ncst-pack-entry:not([hidden]) ${CHECKBOX_SELECTOR}`);
-            const checked = Array.from(boxes).filter(cb => cb.checked).length;
-            const groupBox = group.querySelector(".ncst-group-checkbox");
-            if (!groupBox) continue;
-            groupBox.checked = boxes.length > 0 && checked === boxes.length;
-            groupBox.indeterminate = checked > 0 && checked < boxes.length;
-            groupBox.disabled = !group.querySelector(`.ncst-pack-entry:not([hidden]) ${CHECKBOX_SELECTOR}:not(:disabled)`);
-        }
-
-        const summary = this.element.querySelector(".ncst-count");
-        if (summary) {
-            const all = this.element.querySelectorAll(CHECKBOX_SELECTOR);
-            const excluded = Array.from(all).filter(cb => cb.checked).length;
-            summary.textContent = game.i18n.format("NCST.Settings.Count", { excluded, total: all.length });
-        }
+    _setExcluded(checkboxes, exclude) {
+        for (const cb of checkboxes) cb.checked = exclude;
+        this._refreshSummary();
+        if (!checkboxes.length) return;
+        setPacksExcluded(checkboxes.map(cb => cb.dataset.packId), exclude, { personal: this.constructor.PERSONAL });
     }
 
-    /* ------------------------------------------------------------------
-       Actions
-       ------------------------------------------------------------------ */
-
     /**
-     * Check all visible pack checkboxes (exclude all).
+     * Exclude or include all packs shown by the filter, after asking.
+     * @param {boolean} exclude
      */
+    async _setAllExcluded(exclude) {
+        const checkboxes = this._getChangeable(exclude);
+        if (!checkboxes.length) return;
+        const key = exclude ? "ExcludeAll" : "IncludeAll";
+        const confirmed = await DialogV2.confirm({
+            window: { title: `NCST.Settings.${key}` },
+            content: `<p>${game.i18n.format(`NCST.Settings.${key}Confirm`, { count: checkboxes.length })}</p>`
+        });
+        if (confirmed && this.rendered) this._setExcluded(checkboxes.filter(cb => !cb.disabled), exclude);
+    }
+
     static _onExcludeAll() {
-        this._setVisibleChecked(true);
-        this._refreshState();
+        return this._setAllExcluded(true);
     }
 
-    /**
-     * Uncheck all visible pack checkboxes (include all).
-     */
     static _onIncludeAll() {
-        this._setVisibleChecked(false);
-        this._refreshState();
+        return this._setAllExcluded(false);
     }
 
-    /**
-     * Mark exclusions for uninstalled packs for removal on save.
-     * @param {PointerEvent} event
-     * @param {HTMLElement} target
-     */
-    static _onRemoveStale(event, target) {
-        this._dropStale = true;
-        const note = document.createElement("span");
-        note.className = "ncst-stale-note";
-        note.textContent = game.i18n.localize("NCST.Settings.StaleRemoved");
-        target.replaceWith(note);
-    }
-
-    /* ------------------------------------------------------------------
-       Form Submission
-       ------------------------------------------------------------------ */
-
-    /**
-     * Persist the exclusion list on form submit.
-     * Reads directly from the DOM instead of FormDataExtended to avoid
-     * issues with dotted pack collection IDs being interpreted as nested
-     * object paths.
-     *
-     * Exclusions for packs without an editable checkbox (e.g. from a
-     * temporarily disabled module, packs a player can't see, or packs also
-     * excluded by the GM) are kept, unless the user chose to remove
-     * exclusions for uninstalled packs.
-     *
-     * @param {SubmitEvent} event
-     * @param {HTMLFormElement} form
-     * @param {FormDataExtended} formData
-     */
-    static async _onSubmitForm(event, form, formData) {
-        const { SETTING, PERSONAL } = this.constructor;
-        const checkboxes = form.querySelectorAll(`${CHECKBOX_SELECTOR}:not(:disabled)`);
-        const editable = new Set(Array.from(checkboxes, cb => cb.dataset.packId));
-
-        const excluded = getExclusionList(SETTING)
-            .filter(id => !editable.has(id) && (!this._dropStale || game.packs.has(id)));
-        for (const cb of checkboxes) {
-            if (cb.checked) excluded.push(cb.dataset.packId);
-        }
-
-        if (!PERSONAL) {
-            const auto = Array.from(form.querySelectorAll("input[data-auto-key]:checked"), cb => cb.dataset.autoKey);
-            await game.settings.set(MODULE_ID, "autoExcludePackages", auto);
-
-            // Packs present now are not "new" for auto-exclusion
-            const known = new Set([...getExclusionList("knownPacks"), ...game.packs.keys()]);
-            await game.settings.set(MODULE_ID, "knownPacks", Array.from(known));
-        }
-
-        await game.settings.set(MODULE_ID, SETTING, excluded);
-        ui.notifications.info(game.i18n.localize("NCST.Settings.Saved"));
-        log(`Saved ${excluded.length} excluded pack(s) to ${SETTING}.`);
+    static _onRemoveStale() {
+        return removeUninstalled({ personal: this.constructor.PERSONAL });
     }
 }
 
@@ -358,8 +348,6 @@ export class CompendiumSearchSettings extends HandlebarsApplicationMixin(Applica
  * the GM are shown checked and locked; only packs the user can see are listed.
  */
 export class PersonalSearchSettings extends CompendiumSearchSettings {
-
-    static SETTING = "personalExcludedPacks";
 
     static PERSONAL = true;
 

@@ -31,10 +31,7 @@
       "IncludeAll": "Tout inclure",
       "Count": "{excluded} compendium(s) exclu(s) sur {total}",
       "RemoveStale": "Supprimer {count} exclusion(s) de compendiums désinstallés",
-      "StaleRemoved": "Les exclusions de compendiums désinstallés seront supprimées à l'enregistrement.",
       "LockedByGM": "Exclu par le MJ",
-      "Save": "Enregistrer les modifications",
-      "Saved": "Exclusions de recherche des compendiums enregistrées.",
       "Group": {
         "System": "Système",
         "Module": "Module",

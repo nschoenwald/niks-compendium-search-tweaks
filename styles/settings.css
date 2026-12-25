@@ -116,6 +116,7 @@
 
 .ncst-group-label input[type="checkbox"] {
     margin: 0;
+    font-weight: normal; /* The legend's bold turns the empty box icon into a filled one */
 }
 
 .ncst-group legend i {
@@ -223,14 +224,4 @@
     color: var(--color-text-subtle);
     font-style: italic;
     padding: 2rem 0;
-}
-
-/* Form footer — pinned at bottom */
-.ncst-settings .form-footer {
-    flex-shrink: 0;
-    padding-top: 0.5rem;
-}
-
-.ncst-save-btn {
-    width: 100%;
 }

@@ -3,8 +3,8 @@
     "Settings": {
       "Title": "Compendium Search Exclusions",
       "PersonalTitle": "My Compendium Search Exclusions",
-      "Description": "Check the compendium packs you want to exclude from the sidebar content search. Excluded packs will still appear in the sidebar normally, but their contents will not be included in search results.",
-      "PersonalDescription": "Check the compendium packs you want to hide from your own sidebar content search. These choices only affect you. Packs the GM has excluded for everyone are shown locked.",
+      "Description": "Check the compendium packs you want to exclude from the sidebar content search for everyone. Their contents no longer appear in search results. You can still open excluded packs from the sidebar as usual. Changes are saved immediately.",
+      "PersonalDescription": "Check the compendium packs you want to hide from your own sidebar content search. These choices only affect you. Packs the GM has excluded for everyone are shown locked. Changes are saved immediately.",
       "Configure": {
         "Name": "Configure Search Exclusions",
         "Label": "Configure",
@@ -28,13 +28,12 @@
       },
       "FilterPlaceholder": "Filter packs, folders or sources…",
       "ExcludeAll": "Exclude All",
+      "ExcludeAllConfirm": "Exclude {count} more compendium pack(s) from search? This affects all packs currently shown by the filter.",
       "IncludeAll": "Include All",
+      "IncludeAllConfirm": "Include {count} excluded compendium pack(s) in search again? This affects all packs currently shown by the filter.",
       "Count": "{excluded} of {total} packs excluded",
       "RemoveStale": "Remove {count} exclusion(s) for uninstalled packs",
-      "StaleRemoved": "Exclusions for uninstalled packs will be removed on save.",
       "LockedByGM": "Excluded by the GM",
-      "Save": "Save Changes",
-      "Saved": "Compendium search exclusions saved.",
       "Group": {
         "System": "System",
         "Module": "Module",

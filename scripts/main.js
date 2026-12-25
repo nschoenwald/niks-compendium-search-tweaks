@@ -1,19 +1,7 @@
 import { registerSearchOverride } from "./compendium-search-override.js";
-import { processAutoExclusions, registerSettings } from "./settings.js";
+import { processNewPacks } from "./exclusions.js";
+import { registerSettings } from "./settings.js";
 import { registerSidebarUI } from "./sidebar.js";
-
-export const MODULE_ID = "niks-compendium-search-tweaks";
-
-/**
- * Logging helper.
- */
-export function log(message, ...args) {
-    console.log(`Nik's Compendium Search Tweaks | ${message}`, ...args);
-}
-
-/* -------------------------------------------------------
-   Initialization
-   ------------------------------------------------------- */
 
 Hooks.once("init", () => {
     registerSettings();
@@ -26,5 +14,5 @@ Hooks.once("init", () => {
 });
 
 Hooks.once("ready", () => {
-    processAutoExclusions();
+    processNewPacks();
 });
